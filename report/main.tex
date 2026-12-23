@@ -1,0 +1,550 @@
+% =====================================================================
+%  EdgePdM: Lightweight Edge-AI Predictive Maintenance for IIoT
+%  FISAC Research Project -- AI in IoT (AIoT)
+%  Compiles with IEEEtran (Overleaf / college template). If IEEEtran.cls
+%  is not installed, an IEEE-style two-column fallback layout is used.
+% =====================================================================
+\IfFileExists{IEEEtran.cls}{%
+  \documentclass[conference]{IEEEtran}\def\usingieee{1}%
+}{%
+  \documentclass[10pt,twocolumn,letterpaper]{article}%
+}
+\ifdefined\usingieee\else
+  % ------------------- IEEE-style fallback layout -------------------
+  \usepackage[letterpaper,top=0.75in,bottom=1in,left=0.625in,right=0.625in,columnsep=0.25in]{geometry}
+  \usepackage{mathptmx}
+  \usepackage{titlesec}
+  \renewcommand\thesection{\Roman{section}}
+  \renewcommand\thesubsection{\Alph{subsection}}
+  \renewcommand\thesubsubsection{\arabic{subsubsection}}
+  \titleformat{\section}{\centering\normalsize\scshape}{\thesection.}{0.5em}{}
+  \titleformat{\subsection}{\normalsize\itshape}{\thesubsection.}{0.5em}{}
+  \titleformat{\subsubsection}[runin]{\normalsize\itshape}{\thesubsubsection)}{0.4em}{}[:]
+  \titlespacing*{\section}{0pt}{8pt}{4pt}
+  \titlespacing*{\subsection}{0pt}{6pt}{3pt}
+  \titlespacing*{\subsubsection}{\parindent}{3pt}{0.5em}
+  \makeatletter
+  \renewcommand\@maketitle{\begin{center}{\LARGE \@title\par}\vskip 1.2em
+     {\normalsize\begin{tabular}[t]{c}\@author\end{tabular}\par}\vskip 1em\end{center}}
+  \makeatother
+  \newcommand{\IEEEauthorblockN}[1]{#1\\}
+  \newcommand{\IEEEauthorblockA}[1]{\parbox{0.9\textwidth}{\centering\footnotesize\itshape #1}}
+  \newenvironment{IEEEkeywords}{\par\vspace{2pt}\noindent\bfseries\itshape Index Terms---\normalfont\bfseries}{\par}
+  \renewenvironment{abstract}{\noindent\bfseries\itshape Abstract---\normalfont\bfseries}{\par}
+  \newcommand{\IEEEPARstart}[2]{#1#2}
+  \usepackage[font=footnotesize,labelsep=period]{caption}
+  \setlength{\parindent}{1em}
+\fi
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs,multirow,tabularx,array}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc,shapes.geometric}
+\usepackage{stfloats}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figures/}}
+
+\definecolor{edge}{HTML}{C0392B}
+\definecolor{cloud}{HTML}{4A7FB5}
+\definecolor{dev}{HTML}{2E7D32}
+\definecolor{soft}{HTML}{F4F6F8}
+
+\tikzset{
+  blk/.style={draw, rounded corners=2pt, align=center, font=\footnotesize, minimum height=6.5mm, inner sep=2pt, fill=white},
+  arr/.style={-{Stealth[length=2mm]}, semithick},
+  tier/.style={draw, dashed, rounded corners=4pt, inner sep=5pt},
+}
+
+\begin{document}
+
+\title{EdgePdM: A Lightweight Physics-Informed Edge-AI Framework for Predictive Maintenance in Industrial IoT\\[4pt] \large Final Report (Evaluation 2)}
+
+\author{%
+\IEEEauthorblockN{[Member 1 Name] (Reg. No. [xxxx]),\ [Member 2 Name] (Reg. No. [xxxx]),\ [Member 3 Name] (Reg. No. [xxxx])}
+\IEEEauthorblockA{Department of [Electronics \& Communication Engineering], [Institute Name], [City], India\\
+Course: Embedded Systems Design \& IoT (FISAC)\quad|\quad Guide: [Professor Name]}
+}
+
+\maketitle
+
+\begin{abstract}
+Industrial Internet of Things (IIoT) deployments generate continuous streams of machine sensor data, yet most predictive-maintenance (PdM) pipelines still ship every reading to a cloud server where large machine-learning models make the failure decision. This cloud-centric design adds network latency, consumes bandwidth, and fails when connectivity is lost, while the large ensemble and deep models it relies on cannot run on the microcontrollers that sit beside the machine. This report surveys five recent works on AI-driven PdM, identifies the lack of an accurate yet resource-frugal on-device failure detector as the main research gap, and proposes \emph{EdgePdM}, a three-tier AIoT methodology. EdgePdM computes three physics-informed features (temperature margin, mechanical power and wear--torque strain) on the edge node, classifies the machine state with a compact 60-tree gradient-boosted model whose decision threshold is tuned for the F1-score, and transmits only alerts and periodic summaries to the cloud, which handles retraining and over-the-air model updates. On the AI4I~2020 benchmark (10{,}000 records, 3.39\,\% failures) under 5-fold stratified cross-validation, EdgePdM reached an F1-score of 0.878 and precision of 0.966, compared with 0.721 and 0.754 for a 300-tree random forest, while being 161$\times$ smaller (10.4\,kB) and more than 100$\times$ faster per inference when compiled to C. A traffic and latency simulation of 100 machines indicates a 92.5\,\% reduction in uplink data and a decision latency of a few microseconds instead of about 85\,ms.
+\end{abstract}
+
+\begin{IEEEkeywords}
+AIoT, Industrial IoT, predictive maintenance, edge computing, TinyML, gradient boosting, physics-informed features.
+\end{IEEEkeywords}
+
+% =====================================================================
+\section{Introduction}
+% =====================================================================
+
+\subsection{Internet of Things and AIoT}
+\IEEEPARstart{T}{he} Internet of Things (IoT) connects physical objects such as sensors, actuators, machines and vehicles to communication networks so that they can report their state and be controlled remotely \cite{atzori2010}. A typical IoT system has a \emph{perception layer} of sensors and embedded controllers, a \emph{network layer} of gateways and protocols such as Wi-Fi, LoRaWAN or MQTT over TCP/IP \cite{mqtt5}, and an \emph{application layer} where data is stored, visualised and acted upon. On its own, an IoT system mostly \emph{collects} and \emph{moves} data; rules that trigger an alarm when a reading crosses a fixed limit are the extent of its intelligence.
+
+Artificial Intelligence of Things (AIoT) adds machine learning (ML) and deep learning (DL) to this pipeline, so that the system can learn patterns from the data and act on them by predicting, classifying, detecting anomalies or optimising. Fig.~\ref{fig:aiot} shows the generic AIoT chain used in this report. The value of AIoT comes from turning raw telemetry into decisions: a vibration trace becomes ``bearing likely to fail within days'', and a temperature log becomes ``reduce spindle load now''.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[node distance=3.2mm and 2.6mm]
+\node[blk, fill=dev!12] (a) {IoT\\Devices};
+\node[blk, right=of a] (b) {Network /\\Gateway};
+\node[blk, right=of b, fill=edge!12] (c) {AI/ML\\Processing};
+\node[blk, right=of c] (d) {Intelligent\\Decision};
+\node[blk, right=of d, fill=cloud!12] (e) {Appli-\\cation};
+\foreach \u/\v in {a/b,b/c,c/d,d/e} \draw[arr] (\u) -- (\v);
+\draw[arr, dashed, gray] (e.south) -- ++(0,-4mm) -| node[pos=0.25, below, font=\scriptsize, text=gray]{feedback / actuation} (a.south);
+\end{tikzpicture}
+\caption{Generic AIoT pipeline: sensing, communication, learning, decision and application, with a feedback path to actuators.}
+\label{fig:aiot}
+\end{figure}
+
+\subsection{Importance of AI-Enabled IoT in Industry}
+In manufacturing, unplanned downtime is among the largest hidden costs: a failed spindle or overheated drive stops a line, damages work-pieces and triggers emergency repairs. Maintenance has historically been either \emph{reactive} (repair after breakdown) or \emph{preventive} (replace parts on a fixed calendar, often too early). \emph{Predictive maintenance} uses condition data to estimate when a failure is approaching, so that service is performed only when needed \cite{zonta2020,susto2015}. IIoT sensors make the data available; AI turns it into a prediction. This combination is a core building block of Industry~4.0.
+
+\subsection{Selected Application Domain}
+This project addresses \textbf{AI-enabled predictive maintenance for Industrial IoT}, specifically machining equipment (e.g., a CNC milling station) instrumented with air and process temperature sensors, a rotational-speed encoder, a torque sensor and a tool-wear counter. The goal is to flag, from each new set of readings, whether the machine is in a failure-prone state so that the operator or controller can intervene.
+
+\subsection{Existing Challenges}
+Four challenges recur in the literature reviewed in Section~\ref{sec:lit}:
+(i) \emph{Latency and connectivity}: cloud-hosted models add tens to hundreds of milliseconds of round-trip delay and stop working when the factory link drops;
+(ii) \emph{Bandwidth}: streaming every sample from every machine is costly and scales poorly;
+(iii) \emph{Model footprint}: high-accuracy random forests, LSTMs and other deep models need megabytes of memory and cannot run on low-cost microcontrollers;
+(iv) \emph{Class imbalance}: failures are rare (about 3\,\% in the benchmark used here), so accuracy is misleading and many models miss failures or raise false alarms.
+
+\subsection{Motivation}
+Edge computing moves computation close to the data source to cut latency and traffic \cite{shi2016}, and TinyML has shown that useful ML models can run within kilobytes of memory on microcontrollers \cite{banbury2021}. Most PdM studies, however, optimise accuracy alone and assume a powerful server. The motivation of this work is to show that, with domain knowledge built into the features, a model small enough for a microcontroller can match or beat large cloud models, which makes on-machine, connectivity-independent failure detection practical.
+
+\subsection{Problem Statement}
+\emph{Given periodic sensor readings from an industrial machine, detect failure-prone operating states on a resource-constrained edge device with high precision and recall, low latency and minimal network traffic, without depending on continuous cloud connectivity.}
+
+\subsection{Research Objectives}
+\begin{enumerate}
+\item Critically review recent AI-based PdM work and identify its limitations for edge deployment.
+\item Design a three-tier (device--edge--cloud) AIoT architecture in which inference happens at the edge and learning happens in the cloud.
+\item Develop a compact, imbalance-aware failure classifier that uses physics-informed features.
+\item Evaluate it against standard baselines on detection quality (precision, recall, F1, ROC-AUC, PR-AUC) and on deployability (model size, inference latency, network traffic).
+\end{enumerate}
+
+\subsection{Contributions}
+The main contributions are:
+(1) a structured comparison of five PdM studies with an explicitly stated research gap;
+(2) \emph{EdgePdM}, an edge-first methodology that combines physics-informed feature engineering, a compact gradient-boosted tree (GBDT) model with F1-optimal threshold calibration, and event-driven edge-to-cloud communication;
+(3) an experimental evaluation on the public AI4I~2020 dataset, including C code generation and timing of the deployed models, an ablation study and an edge-versus-cloud traffic and latency simulation.
+
+% =====================================================================
+\section{Literature Survey}\label{sec:lit}
+% =====================================================================
+Five studies were selected, two of them journal articles, covering cloud-based ML, deep sequence models, decision-oriented reinforcement learning, explainable models and statistical forecasting. Each is summarised under the headings required by the project brief and then compared critically.
+
+\subsection{Paper 1 -- Akyaz and Engin, IEEE Access, 2024 (Journal) \cite{akyaz2024}}
+\emph{Problem:} unplanned breakdowns of artificial-yarn production machines in the textile industry.
+\emph{IoT architecture:} machine sensors stream operating parameters to the ThingSpeak IoT cloud platform, where the trained models are hosted for real-time health monitoring.
+\emph{AI technique:} four classical ML classifiers are compared with one DL model.
+\emph{Dataset:} historical operating and fault records collected from industrial yarn machines.
+\emph{Methodology:} a full workflow from data acquisition and pre-processing through feature selection and training to cloud deployment, validated in a real industrial setting.
+\emph{Results:} the DL model performed best, with an accuracy of 0.96 and a prediction validation score of 0.86.
+\emph{Pros:} real factory data, end-to-end deployment and a clear workflow.
+\emph{Cons:} inference is cloud-hosted, so every reading must traverse the network and monitoring stops if the link is lost; the best model is a DL network, which is heavy for embedded targets; and accuracy is reported on rare-event data where it can overstate performance.
+\emph{Gap:} no on-device inference and no analysis of latency, bandwidth or memory.
+
+\subsection{Paper 2 -- Ong et al., IEEE Internet of Things Journal, 2022 (Journal) \cite{ong2022}}
+\emph{Problem:} deciding \emph{when} and \emph{with which technicians} to maintain machines in an IIoT factory, rather than only detecting faults.
+\emph{IoT architecture:} an edge-based network of IIoT-enabled machines whose health states feed a central maintenance scheduler.
+\emph{AI technique:} model-free deep reinforcement learning (DRL), accelerated by transfer learning with expert demonstrations (TLD).
+\emph{Dataset:} a stochastic, simulated IIoT manufacturing environment.
+\emph{Methodology:} the DRL agent jointly optimises machine-network uptime and maintenance manpower allocation, and TLD transfers knowledge between environments.
+\emph{Results:} TLD reduced training wall time by 58\,\% compared with baseline methods, with further analysis of robustness and scalability.
+\emph{Pros:} it addresses the decision layer of PdM and accounts for resource constraints.
+\emph{Cons:} it is evaluated only in simulation, assumes the machine health state is already known, and DRL training is computationally heavy.
+\emph{Gap:} it depends on an upstream failure detector, which the paper does not design for the edge.
+
+\subsection{Paper 3 -- Matzka, IEEE AI4I Conference, 2020 \cite{matzka2020}}
+\emph{Problem:} PdM models are opaque to maintenance staff, and public PdM data is scarce.
+\emph{IoT architecture:} a milling machine instrumented for air and process temperature, speed, torque and tool wear (synthetic, modelled on real practice).
+\emph{AI technique:} an explainable tree-based classification model with an explanatory interface.
+\emph{Dataset:} introduces the AI4I~2020 dataset of 10{,}000 records with five failure modes (tool wear, heat dissipation, power, overstrain and random failures) \cite{uci_ai4i}.
+\emph{Methodology:} trains the explainable model and evaluates how well its explanations communicate the failure causes.
+\emph{Results:} it provides a public benchmark and demonstrates usable explanations.
+\emph{Pros:} reproducible open data and an interpretable model.
+\emph{Cons:} the focus is on explanation rather than deployment, there is no IoT latency or resource analysis, and the data is synthetic.
+\emph{Gap:} it leaves open how an accurate and interpretable model can be packaged for on-machine execution.
+
+\subsection{Paper 4 -- Zheng et al., IEEE ICPHM, 2017 \cite{zheng2017}}
+\emph{Problem:} estimating the remaining useful life (RUL) of equipment from multivariate sensor histories.
+\emph{IoT architecture:} centralised processing of logged multi-sensor time series.
+\emph{AI technique:} a Long Short-Term Memory (LSTM) recurrent network.
+\emph{Dataset:} public run-to-failure benchmarks, including NASA's C-MAPSS turbofan-engine data.
+\emph{Methodology:} sliding windows of normalised sensor data are fed to stacked LSTM layers followed by dense layers that regress the RUL.
+\emph{Results:} lower RMSE than conventional regression and CNN baselines.
+\emph{Pros:} it captures long temporal dependencies and degradation trends.
+\emph{Cons:} it needs long run-to-failure histories and GPU-scale training, its recurrent inference is costly on microcontrollers, and its large parameter count is unsuitable for edge memory budgets.
+\emph{Gap:} high accuracy is achieved at a computational cost incompatible with low-power IIoT nodes.
+
+\subsection{Paper 5 -- Kanawaday and Sane, IEEE ICSESS, 2017 \cite{kanawaday2017}}
+\emph{Problem:} predicting failures and quality defects of an industrial slitting machine.
+\emph{IoT architecture:} sensors on the machine stream production parameters to a central store for analysis.
+\emph{AI technique:} ARIMA time-series forecasting combined with ML classification of the forecast values.
+\emph{Dataset:} IoT sensor logs from the slitting machine.
+\emph{Methodology:} ARIMA forecasts future parameter values, which are then classified as normal or failure-prone.
+\emph{Results:} it demonstrates that IoT data can anticipate failures ahead of time.
+\emph{Pros:} simple, low-cost and interpretable.
+\emph{Cons:} ARIMA is linear and largely univariate, so it misses non-linear interactions between variables; the evaluation is limited.
+\emph{Gap:} it lacks a non-linear, multivariate yet lightweight model.
+
+\subsection{Comparative Analysis}
+Table~\ref{tab:lit} contrasts the five works with the proposed approach. Two groups emerge. Papers~1 and~4 achieve strong accuracy with heavy DL models executed in the cloud or on servers, paying for it in latency, bandwidth and memory. Papers~3 and~5 use light, interpretable models but are not engineered for deployment and, in Paper~5's case, cannot capture non-linear multi-sensor interactions. Paper~2 works one level higher, on scheduling, and \emph{assumes} that a reliable detector exists. None of the works reports model size, on-device inference time or communication load together with detection quality on imbalanced data. These are exactly the quantities that decide whether an AIoT system can run beside the machine.
+
+\begin{table*}[!t]
+\centering
+\caption{Comparative analysis of the surveyed literature and the proposed method}
+\label{tab:lit}
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.7cm} >{\raggedright\arraybackslash}p{2.9cm} >{\raggedright\arraybackslash}p{2.4cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X p{0.95cm}@{}}
+\toprule
+\textbf{Work} & \textbf{AI technique} & \textbf{Where AI runs} & \textbf{Strength} & \textbf{Weakness} & \textbf{Type} \\
+\midrule
+P1 Akyaz \& Engin \cite{akyaz2024} & Classical ML vs.\ DL & Cloud (ThingSpeak) & Real factory deployment; end-to-end workflow & Network-dependent; heavy DL model; accuracy on imbalanced data & Journal \\
+P2 Ong et al.\ \cite{ong2022} & Deep RL + transfer learning & Central scheduler & Optimises maintenance decisions and manpower & Simulation only; assumes known health state; costly training & Journal \\
+P3 Matzka \cite{matzka2020} & Explainable tree model & Offline / server & Public benchmark; interpretable & No deployment, latency or size analysis & Conf. \\
+P4 Zheng et al.\ \cite{zheng2017} & LSTM (RUL regression) & Server / GPU & Strong temporal modelling & Large model; needs long run-to-failure histories & Conf. \\
+P5 Kanawaday \& Sane \cite{kanawaday2017} & ARIMA + classifier & Central & Simple and cheap & Linear, largely univariate; limited evaluation & Conf. \\
+\midrule
+\textbf{Proposed EdgePdM} & \textbf{Physics-informed compact GBDT + F1 threshold} & \textbf{Edge MCU; cloud for retraining} & \textbf{High F1, $\sim$10\,kB model, $\mu$s latency, 92\,\% less traffic} & \textbf{Weak on random tool-wear failures; validated on benchmark data} & -- \\
+\bottomrule
+\end{tabularx}
+\end{table*}
+
+\subsection{Identified Research Gap}
+The surveyed work shows a trade-off between \emph{accuracy} (heavy cloud or server DL models) and \emph{deployability} (light but under-performing or untested models). There is no PdM methodology that (a) is accurate on rare failures, as measured by precision, recall and F1 rather than accuracy; (b) fits in the tens of kilobytes available on an industrial microcontroller; (c) makes decisions locally without depending on the network; and (d) still benefits from cloud-scale learning. EdgePdM is designed to close this gap.
+
+\subsection{Team Discussion and Selected Direction}
+After the survey, the team compared three directions: (a) a heavier deep model (LSTM/CNN) for higher accuracy, (b) a maintenance-scheduling layer in the style of \cite{ong2022}, and (c) an edge-first failure detector. Option (c) was selected because the surveyed works leave the detector itself un-optimised for edge hardware, it is feasible to implement and measure within the course timeline, and it provides the input that options (a) and (b) assume. Gradient-boosted trees were preferred over a neural network because the sensor data is tabular and low-dimensional and tree inference needs only comparisons and additions on a microcontroller.
+
+% =====================================================================
+\section{Proposed Methodology: EdgePdM}\label{sec:method}
+% =====================================================================
+
+\subsection{Problem Statement and Objectives}
+Let $\mathbf{x}_t = [\text{type}, T_{air}, T_{proc}, n, \tau, w]$ be the reading at time $t$: product quality type, air and process temperature (K), rotational speed $n$ (rpm), torque $\tau$ (Nm) and tool wear $w$ (min). The task is to learn a function $f:\mathbf{x}_t \mapsto \{0,1\}$ that flags failure-prone states, subject to the edge constraints of memory below 32\,kB, sub-millisecond inference and an uplink only on events. The objectives follow those in Section~I-G.
+
+\subsection{Limitations of Existing Systems Addressed}
+EdgePdM targets the limitations identified in Section~\ref{sec:lit}: cloud dependency (P1, P4), model footprint (P1, P4), linear or univariate modelling (P5), missing detector design for edge use (P2), and the absence of deployment metrics (P3).
+
+\subsection{Overall IoT Architecture}
+Fig.~\ref{fig:arch} shows the three-tier architecture.
+
+\begin{figure*}[!t]
+\centering
+\begin{tikzpicture}[node distance=4mm and 5mm, font=\footnotesize]
+% Device tier
+\node[blk, fill=dev!10, minimum width=26mm] (s1) {Temperature sensors\\(air, process)};
+\node[blk, fill=dev!10, minimum width=26mm, below=2mm of s1] (s2) {Speed encoder\\(rpm)};
+\node[blk, fill=dev!10, minimum width=26mm, below=2mm of s2] (s3) {Torque sensor\\(Nm)};
+\node[blk, fill=dev!10, minimum width=26mm, below=2mm of s3] (s4) {Tool-wear counter /\\PLC tag (min)};
+\node[tier, draw=dev, fit=(s1)(s4), label={[font=\footnotesize\bfseries, text=dev]above:Tier 1: Device}] (T1) {};
+% Edge tier
+\node[blk, fill=edge!8, right=16mm of s1, minimum width=32mm] (e1) {Acquisition \& buffering\\(1\,Hz, ADC / Modbus)};
+\node[blk, fill=edge!8, below=2mm of e1, minimum width=32mm] (e2) {Pre-processing\\(range check, filter, impute)};
+\node[blk, fill=edge!8, below=2mm of e2, minimum width=32mm] (e3) {Physics-informed features\\$\Delta T$, $P$, $S$};
+\node[blk, fill=edge!8, below=2mm of e3, minimum width=32mm] (e4) {Compact GBDT (60 trees)\\$p = \sigma(F(\mathbf{z}))$};
+\node[blk, fill=edge!20, below=2mm of e4, minimum width=32mm] (e5) {Decision: $p \ge \theta^*$?\\+ persistence filter};
+\node[tier, draw=edge, fit=(e1)(e5), label={[font=\footnotesize\bfseries, text=edge]above:Tier 2: Edge node (MCU)}] (T2) {};
+\node[blk, below=7mm of e5, minimum width=32mm] (act) {Local actuator:\\alarm / PLC slow-down};
+% Gateway + Cloud
+\node[blk, right=22mm of e3, minimum width=22mm] (gw) {MQTT broker /\\IIoT gateway};
+\node[blk, fill=cloud!10, right=12mm of gw, minimum width=32mm, yshift=14mm] (c1) {Time-series store\\(alerts + summaries)};
+\node[blk, fill=cloud!10, below=2mm of c1, minimum width=32mm] (c2) {Dashboard \&\\maintenance scheduler};
+\node[blk, fill=cloud!10, below=2mm of c2, minimum width=32mm] (c3) {Periodic retraining \&\\threshold recalibration};
+\node[blk, fill=cloud!10, below=2mm of c3, minimum width=32mm] (c4) {Model compiler\\(trees $\rightarrow$ C) + OTA};
+\node[tier, draw=cloud, fit=(c1)(c4), label={[font=\footnotesize\bfseries, text=cloud]above:Tier 3: Cloud}] (T3) {};
+% arrows: sensors -> edge
+\coordinate (bus) at ($(T1.east)!0.5!(T2.west)$);
+\foreach \s in {s1,s2,s3,s4} \draw[semithick] (\s.east) -- (\s.east -| bus);
+\draw[semithick] (s1.east -| bus) -- (s4.east -| bus);
+\draw[arr] (s1.east -| bus) -- (e1.west);
+\draw[arr] (e1) -- (e2); \draw[arr] (e2) -- (e3); \draw[arr] (e3) -- (e4); \draw[arr] (e4) -- (e5);
+\draw[arr] (e5.south) -- (act.north);
+% edge -> gateway (alerts)
+\coordinate (up) at ($(T2.east)!0.45!(gw.west)$);
+\draw[arr, edge] (e5.east) -- (e5.east -| up) -- (up |- gw.west) node[midway, right, font=\scriptsize, align=left, text=edge]{alerts +\\60\,s summaries} -- (gw.west);
+\draw[arr] (gw.east) -- ++(5mm,0) |- (c1.west);
+\draw[arr] (c1) -- (c2); \draw[arr] (c2) -- (c3); \draw[arr] (c3) -- (c4);
+% OTA downlink
+\coordinate (ota) at ($(T2.east)!0.18!(gw.west)$);
+\draw[arr, cloud, dashed] (c4.south) -- ++(0,-6mm) coordinate (q) -- (q -| ota) node[pos=0.45, below, font=\scriptsize, text=cloud]{OTA model update: tree tables + $\theta^*$ (few kB)} -- (ota |- e4.east) -- (e4.east);
+\end{tikzpicture}
+\caption{Proposed EdgePdM three-tier AIoT architecture. Inference and the alarm decision happen on the edge node beside the machine; the cloud handles learning, fleet monitoring and over-the-air (OTA) model updates. Only events and compact summaries cross the network.}
+\label{fig:arch}
+\end{figure*}
+
+\emph{Tier~1 (Device/Perception):} existing machine sensors (thermocouples or RTDs for temperature, an incremental encoder for speed, a strain-gauge or drive-current-based torque estimate, and a tool-life counter from the PLC) are wired to the edge node over analogue inputs, Modbus or IO-Link.
+
+\emph{Tier~2 (Edge):} a microcontroller-class node, such as an ARM Cortex-M4F or ESP32, samples the sensors at 1\,Hz, cleans the data, computes features, runs the classifier and drives a local actuator (alarm light, PLC slow-down request). It works autonomously if the network is unavailable.
+
+\emph{Tier~3 (Cloud):} receives alerts and summaries, stores them, shows fleet dashboards, schedules maintenance (the decision layer that methods such as \cite{ong2022} can occupy), periodically retrains the model on labelled maintenance records, and pushes updated model tables to the edge over the air.
+
+\subsection{Data Collection Process}
+Each edge node polls its sensors once per second and keeps a ring buffer of the last 60 readings. The model input at time $t$ is the latest reading, and the buffer is used for summary statistics (mean, minimum, maximum per minute) and for the persistence filter described below. Ground-truth labels for retraining come from maintenance logs: a record is labelled 1 if a failure (tool-wear, heat-dissipation, power, overstrain or random) occurred. For this study, the public AI4I~2020 dataset \cite{matzka2020,uci_ai4i}, which mirrors this sensor set, stands in for field data (Table~\ref{tab:data}).
+
+\begin{table}[t]
+\centering
+\caption{AI4I 2020 dataset used for evaluation}
+\label{tab:data}
+\footnotesize
+\begin{tabular}{@{}l l@{}}
+\toprule
+Records & 10{,}000 (one per operating point) \\
+Inputs & Type (L/M/H), $T_{air}$, $T_{proc}$, $n$, $\tau$, $w$ \\
+Failures & 339 (3.39\,\%) \\
+Failure modes & TWF 46, HDF 115, PWF 95, OSF 98, RNF 19$^\dagger$ \\
+\bottomrule
+\multicolumn{2}{@{}l}{\scriptsize $^\dagger$Only 1 RNF record carries the overall failure label; a record may have several modes.}
+\end{tabular}
+\end{table}
+
+\subsection{Data Pre-processing}
+Pre-processing is kept simple enough to run on the MCU:
+(1) \emph{validity checks}: readings outside the sensor's physical range (e.g., $n<0$ or $T>400$\,K) are discarded and replaced by the previous valid value;
+(2) \emph{smoothing}: an optional 3-sample median filter suppresses spikes;
+(3) \emph{encoding}: the product type is mapped to an integer (L$=0$, M$=1$, H$=2$);
+(4) \emph{no scaling}: tree models are invariant to monotonic scaling, which removes a normalisation step and its stored parameters from the device;
+(5) \emph{imbalance handling}: rather than oversampling (e.g., SMOTE \cite{chawla2002}), which inflates training cost and can create unrealistic samples, imbalance is handled at the decision stage through threshold calibration (Section~III-H).
+
+\subsection{Proposed AI Technique: Physics-Informed Features}
+The main novelty on the feature side is to encode the physics of machining into three features that cost only four multiplications and one subtraction on the MCU:
+\begin{align}
+\Delta T &= T_{proc} - T_{air} \quad [\text{K}] \label{eq:dt}\\
+P &= \tau \cdot \omega = \tau \cdot \frac{2\pi n}{60} \quad [\text{W}] \label{eq:p}\\
+S &= w \cdot \tau \quad [\text{min}\cdot\text{Nm}] \label{eq:s}
+\end{align}
+$\Delta T$ captures the heat-dissipation margin (a small margin at low speed leads to overheating), $P$ captures electrical and mechanical overload or under-load, and $S$ captures cumulative tool overstrain. A raw-feature model must approximate these products and differences with many axis-aligned splits. Supplying them directly lets a much smaller model represent the failure boundaries. The augmented input is $\mathbf{z}_t = [\mathbf{x}_t, \Delta T, P, S] \in \mathbb{R}^9$.
+
+\subsection{AI/ML Model: Compact Gradient-Boosted Trees}
+The classifier is a gradient-boosted decision-tree ensemble \cite{friedman2001} with $M=60$ trees of depth~3 (at most 8 leaves each) and learning rate $\eta=0.2$:
+\begin{equation}
+F(\mathbf{z}) = F_0 + \eta \sum_{m=1}^{M} h_m(\mathbf{z}), \qquad p(\mathbf{z}) = \frac{1}{1+e^{-F(\mathbf{z})}},
+\end{equation}
+where $F_0$ is the log-odds of the training failure rate and each $h_m$ is a regression tree fitted to the gradient of the logistic loss. GBDT was chosen over DL because (i) the data is tabular and low-dimensional, where tree ensembles are typically strong; (ii) inference consists only of comparisons and additions, with no multiply-accumulate layers, and runs fast on MCUs without an FPU or DSP extensions; and (iii) a depth-3 tree compiles to a small block of nested \texttt{if} statements or a compact node table. Each node needs about 12\,bytes (feature index, float threshold, child indices or leaf value), so the whole model takes about 10\,kB of flash.
+
+\subsection{Decision-Making Process}
+\subsubsection{F1-optimal threshold}
+The default threshold of 0.5 is not suitable for rare-event data. During training, 25\,\% of the training fold is held out as a validation set, the precision--recall curve is computed, and the threshold that maximises the F1-score is selected:
+\begin{equation}
+\theta^* = \arg\max_{\theta}\ \frac{2\,\mathrm{Prec}(\theta)\,\mathrm{Rec}(\theta)}{\mathrm{Prec}(\theta)+\mathrm{Rec}(\theta)}.
+\end{equation}
+$\theta^*$ is shipped to the edge with the model. Maintenance managers can bias it toward recall if missed failures are costlier than false alarms.
+
+\subsubsection{Alert logic}
+If $p \ge \theta^*$, the edge node raises a \textsc{Warning}. If the condition persists for $k$ consecutive samples ($k=3$ by default), it escalates to \textsc{Critical} and issues a local slow-down request to the PLC. Each state change is published once to the cloud, so a stable condition does not generate repeated messages.
+
+\subsection{IoT / Edge / Cloud Interaction}
+Communication uses MQTT \cite{mqtt5} with three topics: \texttt{alerts/<id>} (QoS~1, about 96\,B, sent only on state changes), \texttt{summary/<id>} (QoS~0, about 128\,B every 60\,s, containing per-feature mean, minimum and maximum together with $p$), and \texttt{model/<id>} (downlink, retained, a few kB carrying OTA tree tables and $\theta^*$). During an outage the edge node keeps operating and queues summaries in flash. This event-driven scheme is the main difference from the stream-everything design of P1 \cite{akyaz2024}.
+
+\subsection{What Is New Compared with Existing Work}
+\begin{itemize}
+\item \textbf{Inference location:} the failure decision moves from the cloud (P1) or a server (P3--P5) to the machine itself, so it is independent of the network.
+\item \textbf{Domain knowledge instead of model size:} three physics-informed features let a 10\,kB model outperform a 1.6\,MB random forest, rather than adding depth or layers as in P1 and P4.
+\item \textbf{Imbalance-aware decisions:} threshold calibration on the F1-score, evaluated with precision, recall and PR-AUC instead of accuracy (cf.\ P1).
+\item \textbf{Closed learning loop:} cloud retraining and OTA updates keep the edge model current, and the cloud scheduler layer can host decision methods such as P2.
+\item \textbf{Deployment-aware evaluation:} model size, compiled C latency and network traffic are reported alongside detection quality.
+\end{itemize}
+
+\subsection{Performance Evaluation Methodology}
+\emph{Protocol:} 5-fold stratified cross-validation (seed 42), so each fold keeps the 3.39\,\% failure ratio. The threshold is tuned only within the training folds, which avoids test leakage.
+\emph{Detection metrics:} accuracy, precision, recall, F1-score, ROC-AUC and PR-AUC (average precision), reported as mean $\pm$ standard deviation over folds.
+\emph{Deployment metrics:} number of nodes or parameters, deployed size, and per-sample latency of the model compiled to C with \texttt{gcc -O2} and timed over 100{,}000 predictions.
+\emph{System metrics:} daily uplink volume and decision-latency distribution from the simulation in Section~IV-D.
+\emph{Baselines:} a decision tree (DT, depth~8, interpretable, as in P3), a random forest (RF, 300 trees, a common cloud model), an RBF-kernel SVM, a multilayer perceptron (MLP, 64--32 units, a DL-style model as in P1) and a GBDT on raw features. All baselines except the MLP use class weighting. An ablation without threshold tuning isolates the contribution of each component.
+
+% =====================================================================
+\section{Implementation and Results}
+% =====================================================================
+
+\subsection{Experimental Setup}
+All models were implemented in Python~3.13 with scikit-learn~1.9 \cite{pedregosa2011}. The tree models were exported to standalone C by a custom code generator, compiled with \texttt{gcc -O2}, and checked against the Python predictions (maximum absolute probability difference below $10^{-6}$ for DT and GBDT). Timings were measured on a single x86-64 desktop core. To estimate edge latency, the measured time was multiplied by a conservative slowdown factor of 60, representing a Cortex-M4F at about 80--100\,MHz.
+
+\subsection{Detection Performance}
+Table~\ref{tab:res} and Fig.~\ref{fig:metrics} summarise the cross-validated results. Because of the 96.6\,\% majority class, every model exceeds 94\,\% accuracy, which confirms that accuracy alone is not informative. On the F1-score, EdgePdM (0.878) clearly outperforms the best baseline, RF (0.721), a relative gain of 21.8\,\%. It also has the highest precision (0.966), the highest PR-AUC (0.898) and the lowest variance across folds. Pooled over the five folds, EdgePdM produced 10 false alarms and missed 66 failures, against 78 false alarms and 103 misses for RF. That is 87\,\% fewer false alarms and 36\,\% fewer missed failures.
+
+\begin{table}[t]
+\centering
+\caption{5-fold CV detection results (mean; $\pm$std for F1)}
+\label{tab:res}
+\footnotesize
+\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Model & Acc & Prec & Rec & F1 & AUC & AP \\
+\midrule
+DT (raw) & .943 & .343 & .744 & .468$\pm$.036 & .848 & .554 \\
+RF (raw) & .982 & .754 & .696 & .721$\pm$.055 & .969 & .776 \\
+SVM-RBF (raw) & .975 & .724 & .440 & .545$\pm$.037 & .945 & .634 \\
+MLP (raw) & .979 & .797 & .516 & .618$\pm$.077 & .962 & .708 \\
+GBDT (raw) & .983 & .823 & .623 & .706$\pm$.040 & .973 & .753 \\
+\midrule
+Ablation: no $\theta^*$ & .992 & .933 & \textbf{.811} & .868$\pm$.015 & \textbf{.983} & \textbf{.898} \\
+\textbf{EdgePdM} & \textbf{.992} & \textbf{.966} & .805 & \textbf{.878$\pm$.014} & \textbf{.983} & \textbf{.898} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_metrics.pdf}
+\caption{Precision, recall and F1-score (mean $\pm$ std over 5 folds). Abl.\ = EdgePdM without threshold tuning; Prop.\ = EdgePdM.}
+\label{fig:metrics}
+\end{figure}
+
+\emph{Ablation:} the GBDT has the same size and settings in the ``GBDT (raw)'' and ``Ablation'' rows, so the jump in F1 from 0.706 to 0.868 comes entirely from the physics-informed features. Threshold calibration then adds a further gain (F1 0.868 to 0.878, precision 0.933 to 0.966) at almost no cost in recall. The mean selected threshold was $\theta^* = 0.76 \pm 0.17$. Fig.~\ref{fig:imp} confirms that the model relies most on the engineered strain $S$ and power $P$ features.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_importance.pdf}
+\caption{Feature importance of EdgePdM. The physics-informed features (red) $S$ and $P$ rank first and second.}
+\label{fig:imp}
+\end{figure}
+
+\emph{Per failure mode} (Table~\ref{tab:modes}): EdgePdM detects about 98\,\% of power and overstrain failures and 89\,\% of heat-dissipation failures, which are the physics-driven modes its features target. Tool-wear failures are detected only 11\,\% of the time. In AI4I~2020 these occur at a random point within a wear window of roughly 200--240\,min \cite{matzka2020}, so a single snapshot carries little signal. RNF failures are random by design.
+
+\begin{table}[t]
+\centering
+\caption{EdgePdM recall by failure mode (labelled failures only)}
+\label{tab:modes}
+\footnotesize
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Mode & HDF & PWF & OSF & TWF & RNF \\
+\midrule
+Records & 115 & 95 & 98 & 46 & 1 \\
+Recall & 0.887 & 0.979 & 0.980 & 0.109 & 0.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Deployability: Size and Latency}
+Table~\ref{tab:deploy} and Fig.~\ref{fig:size} compare deployment cost. EdgePdM has 884 tree nodes, about 10.4\,kB, which fits comfortably in the flash of even low-end MCUs. It is 161$\times$ smaller than RF (1.67\,MB, which would exceed the memory of most MCUs) and 4$\times$ smaller than the SVM, which must store its support vectors. Compiled to C, one EdgePdM prediction takes about 61--79\,ns on the desktop core (run-to-run variation), compared with about 8.3\,$\mu$s for RF, a speed-up of more than 100$\times$. With the 60$\times$ MCU factor, edge inference is estimated at about 4\,$\mu$s per sample, which is negligible against a 1\,Hz sampling period. Only the DT is smaller and faster, but its F1 of 0.468 is unusable in practice.
+
+\begin{table}[t]
+\centering
+\caption{Deployment cost of each model (trained on full data)}
+\label{tab:deploy}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Model & Nodes/params & Size (kB) & C latency (ns) & F1 \\
+\midrule
+DT & 191 & 2.2 & 4 & .468 \\
+RF & 142{,}314 & 1{,}667.7 & 8{,}305 & .721 \\
+SVM-RBF & 10{,}472 & 40.9 & -- & .545 \\
+MLP & 2{,}561 & 10.0 & -- & .618 \\
+GBDT (raw) & 852 & 10.0 & 67 & .706 \\
+\textbf{EdgePdM} & \textbf{884} & \textbf{10.4} & \textbf{61--79} & \textbf{.878} \\
+\bottomrule
+\multicolumn{5}{@{}l}{\scriptsize Size: 12\,B per tree node, 4\,B per float parameter. -- : not exported to C.}
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_size_f1.pdf}
+\caption{Accuracy--footprint trade-off. EdgePdM (red) achieves the highest F1 at about 10\,kB, while RF needs about 1.7\,MB for a lower F1.}
+\label{fig:size}
+\end{figure}
+
+\subsection{System-Level Simulation: Traffic and Latency}
+A plant of 100 machines sampled at 1\,Hz for 24\,h was simulated. In the \emph{cloud-centric} design (P1-style), each sample is sent as a 64\,B MQTT message to an RF model in the cloud. Decision latency is modelled as a 2\,ms LAN hop, a log-normal WAN round trip (median 70\,ms, $\sigma=0.45$), 5\,ms of broker and queueing delay, and the RF inference time. In \emph{EdgePdM}, the edge sends a 96\,B alert at the observed alert rate (2.81\,\% of samples, conservatively high because the benchmark is failure-enriched) and a 128\,B summary every 60\,s. The results are shown in Table~\ref{tab:sim} and Fig.~\ref{fig:lat}.
+
+\begin{table}[t]
+\centering
+\caption{Simulated plant-level comparison (100 machines, 24 h)}
+\label{tab:sim}
+\footnotesize
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Metric & Cloud-centric & EdgePdM \\
+\midrule
+Uplink data per day & 553.0 MB & 41.7 MB ($-$92.5\,\%) \\
+Decision latency (mean) & 84.7 ms & $\approx$0.004 ms \\
+Decision latency (95th pct.) & 155.4 ms & $\approx$0.004 ms \\
+Works during network outage & No & Yes \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_latency.pdf}
+\caption{Simulated decision-latency distribution (log scale): cloud-centric RF versus on-device EdgePdM.}
+\label{fig:lat}
+\end{figure}
+
+\subsection{Discussion}
+The results support the central hypothesis: in tabular IIoT data, \emph{where} domain knowledge enters the pipeline matters more than \emph{how large} the model is. Supplying power, temperature margin and strain explicitly lets a 60-tree model learn boundaries that raw-feature models approximate poorly, even with 300 deep trees or an MLP. Because the compact model also runs in microseconds, inference can move to the edge, which in turn delivers the bandwidth, latency and resilience gains. The main weakness is tool-wear failure, which is essentially a stochastic end-of-life event and needs a different signal: a wear trend or remaining-life model, or simply a tool-life rule at about 200\,min.
+
+% =====================================================================
+\section{Conclusion}
+% =====================================================================
+\emph{Research problem:} this project addressed failure detection for industrial machines in an IIoT setting, where cloud-centric AI introduces latency, bandwidth cost and connectivity dependence.
+\emph{Literature findings:} a critical review of five works, two of them journal articles, showed that accurate PdM models (cloud DL, LSTM) are heavy and network-dependent, light models are under-evaluated or linear, and decision-layer methods assume a detector already exists.
+\emph{Research gap:} no surveyed method jointly delivers high rare-event detection quality, a microcontroller-sized footprint, local decisions and cloud-backed learning.
+\emph{Proposed methodology:} EdgePdM combines three physics-informed features, a compact 60-tree gradient-boosted classifier with F1-optimal threshold calibration on the edge node, event-driven MQTT communication, and cloud retraining with OTA updates.
+\emph{Improvement obtained:} on AI4I~2020, EdgePdM reached an F1 of 0.878 (RF: 0.721) and a precision of 0.966 with 87\,\% fewer false alarms, using a 10.4\,kB model that is 161$\times$ smaller and more than 100$\times$ faster than RF. The simulation showed a 92.5\,\% traffic reduction and decisions taking microseconds instead of about 85\,ms.
+\emph{Major findings:} physics-informed features account for most of the gain, and threshold calibration matters more than the choice of model family on imbalanced data.
+\emph{Limitations:} the evaluation uses a synthetic benchmark of independent snapshots rather than real time series; tool-wear failures are poorly detected; MCU latency is extrapolated rather than measured on hardware; and the traffic and latency figures come from a parametric simulation.
+\emph{Future work:} validate on real factory data and on physical boards (ESP32, STM32) with energy measurements; add a lightweight temporal model for wear trends and RUL; explore federated learning across machines to protect data privacy; and couple EdgePdM alerts with a DRL maintenance scheduler such as \cite{ong2022}.
+
+% =====================================================================
+\begin{thebibliography}{99}
+\footnotesize
+
+\bibitem{atzori2010}
+L.~Atzori, A.~Iera, and G.~Morabito, ``The Internet of Things: A survey,'' \emph{Computer Networks}, vol.~54, no.~15, pp.~2787--2805, Oct. 2010, doi: 10.1016/j.comnet.2010.05.010.
+
+\bibitem{mqtt5}
+OASIS, ``MQTT Version 5.0,'' OASIS Standard, Mar. 2019. [Online]. Available: https://docs.oasis-open.org/mqtt/mqtt/v5.0/mqtt-v5.0.html
+
+\bibitem{zonta2020}
+T.~Zonta, C.~A. da~Costa, R.~da~Rosa~Righi, M.~J. de~Lima, E.~S. da~Trindade, and G.~P. Li, ``Predictive maintenance in the Industry 4.0: A systematic literature review,'' \emph{Computers \& Industrial Engineering}, vol.~150, Art. no.~106889, Dec. 2020, doi: 10.1016/j.cie.2020.106889.
+
+\bibitem{susto2015}
+G.~A. Susto, A.~Schirru, S.~Pampuri, S.~McLoone, and A.~Beghi, ``Machine learning for predictive maintenance: A multiple classifier approach,'' \emph{IEEE Trans. Ind. Informat.}, vol.~11, no.~3, pp.~812--820, Jun. 2015, doi: 10.1109/TII.2014.2349359.
+
+\bibitem{shi2016}
+W.~Shi, J.~Cao, Q.~Zhang, Y.~Li, and L.~Xu, ``Edge computing: Vision and challenges,'' \emph{IEEE Internet Things J.}, vol.~3, no.~5, pp.~637--646, Oct. 2016, doi: 10.1109/JIOT.2016.2579198.
+
+\bibitem{banbury2021}
+C.~Banbury \emph{et al.}, ``MLPerf Tiny benchmark,'' in \emph{Proc. Neural Inf. Process. Syst. Track Datasets Benchmarks (NeurIPS)}, 2021.
+
+\bibitem{akyaz2024}
+T.~Akyaz and D.~Engin, ``Machine learning-based predictive maintenance system for artificial yarn machines,'' \emph{IEEE Access}, vol.~12, pp.~125446--125461, 2024, doi: 10.1109/ACCESS.2024.3454548.
+
+\bibitem{ong2022}
+K.~S.~H. Ong, W.~Wang, N.~Q. Hieu, D.~Niyato, and T.~Friedrichs, ``Predictive maintenance model for IIoT-based manufacturing: A transferable deep reinforcement learning approach,'' \emph{IEEE Internet Things J.}, vol.~9, no.~17, pp.~15725--15741, Sep. 2022, doi: 10.1109/JIOT.2022.3151862.
+
+\bibitem{matzka2020}
+S.~Matzka, ``Explainable artificial intelligence for predictive maintenance applications,'' in \emph{Proc. 3rd Int. Conf. Artif. Intell. Ind. (AI4I)}, Irvine, CA, USA, Sep. 2020, pp.~69--74, doi: 10.1109/AI4I49448.2020.00023.
+
+\bibitem{uci_ai4i}
+S.~Matzka, ``AI4I 2020 predictive maintenance dataset,'' UCI Machine Learning Repository, 2020. [Online]. Available: https://archive.ics.uci.edu/dataset/601
+
+\bibitem{zheng2017}
+S.~Zheng, K.~Ristovski, A.~Farahat, and C.~Gupta, ``Long short-term memory network for remaining useful life estimation,'' in \emph{Proc. IEEE Int. Conf. Prognostics Health Manage. (ICPHM)}, Dallas, TX, USA, 2017, pp.~88--95, doi: 10.1109/ICPHM.2017.7998311.
+
+\bibitem{kanawaday2017}
+A.~Kanawaday and A.~Sane, ``Machine learning for predictive maintenance of industrial machines using IoT sensor data,'' in \emph{Proc. 8th IEEE Int. Conf. Softw. Eng. Service Sci. (ICSESS)}, Beijing, China, 2017, pp.~87--90, doi: 10.1109/ICSESS.2017.8342870.
+
+\bibitem{chawla2002}
+N.~V. Chawla, K.~W. Bowyer, L.~O. Hall, and W.~P. Kegelmeyer, ``SMOTE: Synthetic minority over-sampling technique,'' \emph{J. Artif. Intell. Res.}, vol.~16, pp.~321--357, 2002.
+
+\bibitem{friedman2001}
+J.~H. Friedman, ``Greedy function approximation: A gradient boosting machine,'' \emph{Ann. Statist.}, vol.~29, no.~5, pp.~1189--1232, 2001.
+
+\bibitem{pedregosa2011}
+F.~Pedregosa \emph{et al.}, ``Scikit-learn: Machine learning in Python,'' \emph{J. Mach. Learn. Res.}, vol.~12, pp.~2825--2830, 2011.
+
+\end{thebibliography}
+
+\end{document}

@@ -1,0 +1,27 @@
+{
+  "stats": {
+    "n_samples": 10000,
+    "n_fail": 339,
+    "fail_rate": 0.0339,
+    "modes": {
+      "TWF": 46,
+      "HDF": 115,
+      "PWF": 95,
+      "OSF": 98,
+      "RNF": 19
+    }
+  },
+  "sim": {
+    "machines": 100,
+    "hours": 24,
+    "alert_rate": 0.0281,
+    "cloud_MB_day": 552.96,
+    "edge_MB_day": 41.739264,
+    "traffic_reduction_pct": 92.45166666666667,
+    "cloud_lat_mean_ms": 84.72061105558132,
+    "cloud_lat_p95_ms": 155.44229615347064,
+    "edge_lat_ms_est": 0.003651,
+    "mcu_factor": 60.0
+  },
+  "thr_mean": 0.7622793262269753
+}
